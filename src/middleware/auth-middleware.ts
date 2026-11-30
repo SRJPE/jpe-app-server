@@ -49,54 +49,70 @@ export async function isAuthenticated(
 // TO DO: Refactor for our use case
 export function isAuthorized() {
   return async (req: Request, res: Response, next: Function) => {
-    const { azureUid } = res.locals
+    try {
+      const { azureUid } = res.locals
 
-    const tokenPersonnel = await getPersonnelByAzureUid(azureUid)
-    const { id, email } = tokenPersonnel
+      const tokenPersonnel = await getPersonnelByAzureUid(azureUid)
+      if (!tokenPersonnel) {
+        return res
+          .status(403)
+          .send({ message: 'Access to the requested resource is forbidden.' })
+      }
+      const { id, email } = tokenPersonnel
 
-    const tokenPrograms = await getPersonnelPrograms(id)
-    const tokenProgramIds = tokenPrograms.map((program) => program.id)
+      const tokenPrograms = await getPersonnelPrograms(id)
+      const tokenProgramIds = tokenPrograms.map((program) => program.id)
 
-    if (req.params.azureUid && req.params.azureUid !== azureUid) {
+      if (req.params.azureUid && req.params.azureUid !== azureUid) {
+        return res
+          .status(403)
+          .send(`Access to the requested resource is forbidden for ${email}`)
+      }
+
+      if (
+        req.params.personnelId &&
+        tokenPersonnel.id !== Number(req.params.personnelId)
+      ) {
+        console.log('Personnel ID mismatch:', id, req.params.personnelId)
+        return res
+          .status(403)
+          .send(`Access to the requested resource is forbidden for ${email}`)
+      }
+
+      if (
+        req.params.programId &&
+        !tokenProgramIds.includes(Number(req.params.programId))
+      ) {
+        console.log(
+          'Program ID mismatch:',
+          tokenProgramIds,
+          req.params.programId,
+        )
+        return res
+          .status(403)
+          .send(`Access to the requested resource is forbidden for ${email}`)
+      }
+
+      // if (options.allowSameUser && azureUid === uid) return next()
+
+      // if (!role) return res.status(403).send()
+
+      // if (options.hasRole.includes(role)) return next()
+
+      res.locals = {
+        ...res.locals,
+        tokenPersonnel,
+        personnelPrograms: tokenPrograms,
+        personnelProgramIds: tokenProgramIds,
+      }
+
+      return next()
+    } catch (e) {
+      console.error(e)
       return res
         .status(403)
-        .send(`Access to the requested resource is forbidden for ${email}`)
+        .send({ message: 'Unable to verify access to this resource.' })
     }
-
-    if (
-      req.params.personnelId &&
-      tokenPersonnel.id !== Number(req.params.personnelId)
-    ) {
-      console.log('Personnel ID mismatch:', id, req.params.personnelId)
-      return res
-        .status(403)
-        .send(`Access to the requested resource is forbidden for ${email}`)
-    }
-
-    if (
-      req.params.programId &&
-      !tokenProgramIds.includes(Number(req.params.programId))
-    ) {
-      console.log('Program ID mismatch:', tokenProgramIds, req.params.programId)
-      return res
-        .status(403)
-        .send(`Access to the requested resource is forbidden for ${email}`)
-    }
-
-    // if (options.allowSameUser && azureUid === uid) return next()
-
-    // if (!role) return res.status(403).send()
-
-    // if (options.hasRole.includes(role)) return next()
-
-    res.locals = {
-      ...res.locals,
-      tokenPersonnel,
-      personnelPrograms: tokenPrograms,
-      personnelProgramIds: tokenProgramIds,
-    }
-
-    return next()
   }
 }
 
