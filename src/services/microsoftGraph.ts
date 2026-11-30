@@ -1,6 +1,32 @@
 import 'isomorphic-fetch'
 import { Client } from '@microsoft/microsoft-graph-client'
 import axios from 'axios'
+import crypto from 'crypto'
+
+// Guarantees at least one of each character class Azure AD's default
+// complexity policy requires, so account creation never fails on a random
+// draw that happens to miss one. forceChangePasswordNextSignIn means this
+// value is only ever used once, by the new user, before they immediately
+// set their own password - it just has to pass creation-time validation and
+// not be a known, source-visible constant in the meantime.
+function generateTemporaryPassword(): string {
+  const lower = 'abcdefghijkmnpqrstuvwxyz'
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ'
+  const digits = '23456789'
+  const symbols = '!@#$%^&*'
+  const all = lower + upper + digits + symbols
+
+  const pick = (charset: string) => charset[crypto.randomInt(charset.length)]
+
+  const chars = [pick(lower), pick(upper), pick(digits), pick(symbols)]
+  for (let i = 0; i < 8; i++) chars.push(pick(all))
+
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1)
+    ;[chars[i], chars[j]] = [chars[j], chars[i]]
+  }
+  return chars.join('')
+}
 
 const getGraphAccessToken = async () => {
   try {
@@ -11,7 +37,7 @@ const getGraphAccessToken = async () => {
     params.append('client_secret', process.env.CLIENT_SECRET || '')
     const tokenResponse = await axios.post(
       'https://login.microsoftonline.com/rsttabletapp.onmicrosoft.com/oauth2/v2.0/token',
-      params
+      params,
     )
 
     return tokenResponse.data.access_token
@@ -26,7 +52,7 @@ const getAuthenticatedClient = async () => {
   const accessToken = await getGraphAccessToken()
   const client = Client.init({
     // Use the provided access token to authenticate requests
-    authProvider: done => {
+    authProvider: (done) => {
       done(null, accessToken)
     },
   })
@@ -50,7 +76,7 @@ export async function getAllGraphUsers(): Promise<any> {
   }
 }
 
-export const getGraphUser = async userId => {
+export const getGraphUser = async (userId) => {
   try {
     const graphClient = await getAuthenticatedClient()
     const graphResponse = await graphClient!
@@ -79,7 +105,7 @@ export const getCurrentUser = async (id: string) => {
 }
 export const changeUserPassword = async (
   id: string,
-  credentialsObj: { currentPassword: string; newPassword: string }
+  credentialsObj: { currentPassword: string; newPassword: string },
 ) => {
   try {
     const graphClient = await getAuthenticatedClient()
@@ -107,7 +133,16 @@ export const logOutUser = async (id: string) => {
     throw error
   }
 }
-export const createNewUser = async requestBody => {
+export const createNewUser = async (requestBody) => {
+  // Graph never echoes a password back in its response, and nothing in the
+  // UI previously showed one either - the only reason the old hardcoded
+  // 'FishFood123!' ever worked as an onboarding flow is that whoever created
+  // an account already knew that fixed value out of band. Attach the
+  // generated one to the response (alongside, not replacing, the Graph user
+  // fields the caller already reads - e.g. .id) so the creating lead can see
+  // and pass it along the same way.
+  const temporaryPassword = generateTemporaryPassword()
+
   const transformedRequestBody = {
     givenName: requestBody.firstName,
     surname: requestBody.lastName,
@@ -119,7 +154,7 @@ export const createNewUser = async requestBody => {
     // mail: requestBody.emailAddress,
     passwordProfile: {
       forceChangePasswordNextSignIn: true,
-      password: 'FishFood123!',
+      password: temporaryPassword,
     },
     passwordPolicies: 'DisablePasswordExpiration',
     identities: [
@@ -138,7 +173,7 @@ export const createNewUser = async requestBody => {
       .version('beta')
       .post(transformedRequestBody)
 
-    return graphResponse
+    return { ...graphResponse, temporaryPassword }
   } catch (error) {
     throw error
   }
@@ -165,7 +200,7 @@ export const patchUser = async (userId, requestBody) => {
   }
 }
 
-export const postUser = async requestBody => {
+export const postUser = async (requestBody) => {
   try {
     const graphClient = await getAuthenticatedClient()
     let res = await graphClient!.api('/users').post(requestBody)
@@ -175,7 +210,7 @@ export const postUser = async requestBody => {
     throw error
   }
 }
-export const deleteUser = async azureId => {
+export const deleteUser = async (azureId) => {
   try {
     const graphClient = await getAuthenticatedClient()
     let res = await graphClient!.api(`/users/${azureId}`).delete()

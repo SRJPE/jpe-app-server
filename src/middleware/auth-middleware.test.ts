@@ -69,6 +69,22 @@ describe('isAuthorized', () => {
     expect(res.locals.personnelProgramIds).toEqual([1, 2])
   })
 
+  it('fails closed (403) instead of throwing when there is no personnel record for this azureUid', async () => {
+    mockGetPersonnelByAzureUid.mockResolvedValue(undefined)
+    const { req, res, next } = makeReqResNext({}, { azureUid: 'uid-unknown' })
+    await isAuthorized()(req, res, next)
+    expect(next).not.toHaveBeenCalled()
+    expect(res.status).toHaveBeenCalledWith(403)
+  })
+
+  it('fails closed (403) if the personnel/programs lookup throws', async () => {
+    mockGetPersonnelByAzureUid.mockRejectedValue(new Error('db down'))
+    const { req, res, next } = makeReqResNext({}, { azureUid: 'uid-7' })
+    await isAuthorized()(req, res, next)
+    expect(next).not.toHaveBeenCalled()
+    expect(res.status).toHaveBeenCalledWith(403)
+  })
+
   it('allows a request whose :azureUid matches the caller', async () => {
     const { req, res, next } = makeReqResNext(
       { azureUid: 'uid-7' },
