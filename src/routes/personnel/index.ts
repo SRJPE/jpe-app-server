@@ -9,6 +9,7 @@ import {
   removePersonnelFromProgramTeam,
   updatePersonnelById,
 } from '../../models/personnel'
+import { getPersonnelPrograms } from '../../models/program'
 import { isAuthorized, requireLead } from '../../middleware/auth-middleware'
 
 const personnelRouter = Router({ mergeParams: true })
@@ -68,49 +69,80 @@ export default (mainRouter: Router) => {
     }
   })
 
-  // POST — leads-only (adds an existing personnel record to a program's team).
-  personnelRouter.post('/team', requireLead(), async (req, res) => {
-    try {
-      const personnelValues = req.body
-      const createdPersonnel = await addPersonnelToProgramTeam({
-        programId: personnelValues.programId,
-        personnelId: personnelValues.personnelId,
-      })
-      res.status(200).send(createdPersonnel)
-    } catch (error: any) {
-      if (error.code === '23505') {
-        return res.status(409).send({
-          error: "This personnel is already on this program's team.",
+  // POST — leads-only, and only for a program the caller is actually on
+  // (isAuthorized() has no :programId path param to check here, so it just
+  // populates res.locals.personnelProgramIds as a side effect; the actual
+  // check is inline below against the body's programId).
+  personnelRouter.post(
+    '/team',
+    isAuthorized(),
+    requireLead(),
+    async (req, res) => {
+      try {
+        const personnelValues = req.body
+        if (
+          !res.locals.personnelProgramIds?.includes(
+            Number(personnelValues.programId),
+          )
+        ) {
+          return res.status(403).send({
+            message: 'Access to the requested resource is forbidden.',
+          })
+        }
+        const createdPersonnel = await addPersonnelToProgramTeam({
+          programId: personnelValues.programId,
+          personnelId: personnelValues.personnelId,
         })
+        res.status(200).send(createdPersonnel)
+      } catch (error: any) {
+        if (error.code === '23505') {
+          return res.status(409).send({
+            error: "This personnel is already on this program's team.",
+          })
+        }
+        console.error(error)
+        res.status(400).send(error)
       }
-      console.error(error)
-      res.status(400).send(error)
-    }
-  })
+    },
+  )
 
-  // DELETE — leads-only (removes a personnel record from a program's team).
-  personnelRouter.delete('/team', requireLead(), async (req, res) => {
-    try {
-      const personnelValues = req.body
-      const deletedPersonnelCount = await removePersonnelFromProgramTeam({
-        programId: personnelValues.programId,
-        personnelId: personnelValues.personnelId,
-      })
+  // DELETE — same reasoning as POST /team above.
+  personnelRouter.delete(
+    '/team',
+    isAuthorized(),
+    requireLead(),
+    async (req, res) => {
+      try {
+        const personnelValues = req.body
+        if (
+          !res.locals.personnelProgramIds?.includes(
+            Number(personnelValues.programId),
+          )
+        ) {
+          return res.status(403).send({
+            message: 'Access to the requested resource is forbidden.',
+          })
+        }
+        const deletedPersonnelCount = await removePersonnelFromProgramTeam({
+          programId: personnelValues.programId,
+          personnelId: personnelValues.personnelId,
+        })
 
-      if (deletedPersonnelCount > 0) {
-        return res
-          .status(200)
-          .json({ success: true, deletedCount: deletedPersonnelCount })
-      } else {
-        return res
-          .status(404)
-          .json({ success: false, message: 'No record found' })
+        if (deletedPersonnelCount > 0) {
+          return res
+            .status(200)
+            .json({ success: true, deletedCount: deletedPersonnelCount })
+        } else {
+          return res
+            .status(404)
+            .json({ success: false, message: 'No record found' })
+        }
+      } catch (error) {
+        console.error(error)
+        res.status(400).send(error)
       }
-    } catch (error) {
-      console.error(error)
-      res.status(400).send(error)
-    }
-  })
+    },
+  )
 
   // Self-service only (the signed-in user editing their own profile) —
   // isAuthorized() 403s unless :azureUid is the caller's own.
@@ -132,17 +164,40 @@ export default (mainRouter: Router) => {
   // management in both the mobile app's CrewTabPanel and the dashboard's
   // Configuration Tables page), not a self-edit, so isAuthorized()'s
   // caller-must-match-:personnelId check would wrongly 403 the real caller.
-  personnelRouter.put('/id/:personnelId', requireLead(), async (req, res) => {
-    try {
-      const { personnelId: id } = req.params
-      const personnelValues = req.body
-      const updatedPersonnel = await updatePersonnelById({
-        id,
-        personnelValues,
-      })
-      res.status(200).send(updatedPersonnel)
-    } catch (error) {
-      res.status(400).send(error)
-    }
-  })
+  // Partial mitigation for "lead" being a global, not per-program, role:
+  // require the target personnel to share at least one program with the
+  // calling lead, so a lead can't edit someone in a program they have no
+  // relationship to at all. Doesn't fully scope "lead of program A only" -
+  // that needs a schema change (role lives on personnel, not per-program)
+  // - but closes the totally-unrelated-program case.
+  personnelRouter.put(
+    '/id/:personnelId',
+    isAuthorized(),
+    requireLead(),
+    async (req, res) => {
+      try {
+        const { personnelId: id } = req.params
+        const personnelValues = req.body
+
+        const targetPrograms = await getPersonnelPrograms(id)
+        const targetProgramIds = targetPrograms.map((program) => program.id)
+        const sharesProgram = targetProgramIds.some((programId) =>
+          res.locals.personnelProgramIds?.includes(programId),
+        )
+        if (!sharesProgram) {
+          return res.status(403).send({
+            message: 'Access to the requested resource is forbidden.',
+          })
+        }
+
+        const updatedPersonnel = await updatePersonnelById({
+          id,
+          personnelValues,
+        })
+        res.status(200).send(updatedPersonnel)
+      } catch (error) {
+        res.status(400).send(error)
+      }
+    },
+  )
 }

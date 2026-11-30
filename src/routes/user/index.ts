@@ -11,7 +11,6 @@ import {
   patchUser,
   createNewUser,
 } from '../../services/microsoftGraph'
-import * as jwt from 'jsonwebtoken'
 import { isAuthorized, requireLead } from '../../middleware/auth-middleware'
 
 const userRouter = Router({ mergeParams: true })
@@ -47,15 +46,15 @@ export default (mainRouter: Router) => {
     }
   })
 
+  // azureUid comes from isAuthenticated's already-verified access token
+  // (res.locals), not a client-supplied header decoded without checking its
+  // signature - any signed-in user could previously forge an `idtoken`
+  // header to read another user's name/email.
   userRouter.get('/current', async (req, res) => {
     try {
-      const idToken = req.headers.idtoken
-      const accessToken = req.headers.accesstoken
+      const { azureUid } = res.locals
 
-      const decodedToken = jwt.decode(idToken, { complete: true })
-      const userId = decodedToken.payload.sub
-
-      const user = await getCurrentUser(userId)
+      const user = await getCurrentUser(azureUid)
 
       const userEmailIdentity = user.identities.find(
         (identity) => identity.signInType === 'emailAddress',
