@@ -163,7 +163,8 @@ export default (mainRouter: Router) => {
   // Leads-only — this edits an arbitrary *teammate's* personnel record (crew
   // management in both the mobile app's CrewTabPanel and the dashboard's
   // Configuration Tables page), not a self-edit, so isAuthorized()'s
-  // caller-must-match-:personnelId check would wrongly 403 the real caller.
+  // caller-must-match-:personnelId check would wrongly 403 the real caller
+  // (hence the :targetPersonnelId param name, which isAuthorized() ignores).
   // Partial mitigation for "lead" being a global, not per-program, role:
   // require the target personnel to share at least one program with the
   // calling lead, so a lead can't edit someone in a program they have no
@@ -171,12 +172,12 @@ export default (mainRouter: Router) => {
   // that needs a schema change (role lives on personnel, not per-program)
   // - but closes the totally-unrelated-program case.
   personnelRouter.put(
-    '/id/:personnelId',
+    '/id/:targetPersonnelId',
     isAuthorized(),
     requireLead(),
     async (req, res) => {
       try {
-        const { personnelId: id } = req.params
+        const { targetPersonnelId: id } = req.params
         const personnelValues = req.body
 
         const targetPrograms = await getPersonnelPrograms(id)

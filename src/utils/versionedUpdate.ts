@@ -34,9 +34,11 @@ export function takeExpectedUpdatedAt(
  * `expectedUpdatedAt` is given — only if the row's updatedAt still matches.
  *
  * Compared at millisecond precision: Postgres keeps microseconds but the
- * value the client echoes back went through a JS Date. The bound value is a
- * Date so node-pg serializes it the same way it parsed the column, for both
- * timestamp and timestamptz columns.
+ * value the client echoes back went through a JS Date. The bound value is an
+ * ISO (UTC) string with an explicit ::timestamp cast — an untyped parameter
+ * makes date_trunc ambiguous (Postgres 42725). updatedAt is a plain
+ * `timestamp` column holding UTC (NOW() under a UTC session), so the UTC
+ * ISO string compares correctly.
  *
  * Always bumps updatedAt, so the next stale check sees this write.
  */
@@ -51,9 +53,9 @@ export async function versionedUpdate(
   if (expectedUpdatedAt === null) {
     query.whereNull('updatedAt')
   } else if (expectedUpdatedAt !== undefined) {
-    query.whereRaw("date_trunc('milliseconds', ??) = date_trunc('milliseconds', ?)", [
+    query.whereRaw("date_trunc('milliseconds', ??) = date_trunc('milliseconds', ?::timestamp)", [
       'updatedAt',
-      new Date(expectedUpdatedAt),
+      new Date(expectedUpdatedAt).toISOString(),
     ])
   }
 
